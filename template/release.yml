@@ -1,0 +1,26 @@
+name: Release
+
+# A pushed vX.Y.Z tag, from ./release.sh, becomes a GitHub release and goes to
+# testers on Google Play and TestFlight, through creationix/store-release.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  id-token: write # Google lends the upload a token for it, so there's no key
+
+jobs:
+  app:
+    uses: creationix/store-release/.github/workflows/app.yml@v1
+    secrets:
+      ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+      ANDROID_UPLOAD_PASSWORD: ${{ secrets.ANDROID_UPLOAD_PASSWORD }}
+      ASC_KEY: ${{ secrets.ASC_KEY }}
+    with:
+      name: "NAME"
+      slug: SLUG
+      folder: FOLDER
+      app-id: APP_ID
+      play-status: draft # until its first closed test is live in the Play Console

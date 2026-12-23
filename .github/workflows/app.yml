@@ -1,0 +1,111 @@
+name: App
+
+# Everything a pushed vX.Y.Z tag of a Flutter app needs: the signed Android
+# builds, the GitHub release, then its testers on Google Play and TestFlight.
+# An app calls it from .github/workflows/release.yml; see README.md.
+
+on:
+  workflow_call:
+    inputs:
+      name: { type: string, required: true }
+      slug: { type: string, required: true, description: "What the release's files are called" }
+      folder: { type: string, required: true, description: "The folder pubspec.yaml is in" }
+      app-id: { type: string, required: true, description: "The Android package and the iOS bundle identifier" }
+      team: { type: string, default: WH3H4749G6 }
+      flutter: { type: string, default: 3.50.1 }
+      play-track: { type: string, default: alpha }
+      play-status: { type: string, default: completed, description: "draft while the app itself is still a draft in the Play Console" }
+    secrets:
+      ANDROID_UPLOAD_KEYSTORE: { required: true }
+      ANDROID_UPLOAD_PASSWORD: { required: true }
+      ASC_KEY: { required: false }
+
+permissions: {}
+
+jobs:
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions: { contents: read }
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+    defaults:
+      run: { working-directory: "${{ inputs.folder }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # the commit count is the build number
+      - id: version
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          [[ "$GITHUB_REF" == refs/tags/v* ]] && grep -q "^version: $version+" pubspec.yaml || { echo "::error::Release with a vX.Y.Z tag that matches pubspec.yaml's version."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Get Flutter and packages, and test
+        env: { FLUTTER: "${{ inputs.flutter }}" }
+        run: |
+          git clone -q --depth 1 --branch "$FLUTTER" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          echo "$RUNNER_TEMP/flutter-sdk/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/flutter-sdk/bin/flutter" pub get
+          if [ -d test ]; then "$RUNNER_TEMP/flutter-sdk/bin/flutter" test; fi
+      - name: Build
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_UPLOAD_PASSWORD }}
+          BUILD: ${{ steps.version.outputs.build }}
+          FILES: ${{ inputs.slug }}-${{ steps.version.outputs.version }}
+        run: |
+          [ -n "$KEYSTORE" ] || { echo "::error::The ANDROID_UPLOAD_KEYSTORE secret is missing: run setup/app.mjs."; exit 1; }
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/upload.jks"
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=upload\nstoreFile=%s\n' "$PASSWORD" "$PASSWORD" "$RUNNER_TEMP/upload.jks" > android/key.properties
+          flutter build apk --release --target-platform android-arm64 --build-number "$BUILD"
+          flutter build appbundle --release --build-number "$BUILD"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/$FILES.apk"
+          cp build/app/outputs/bundle/release/app-release.aab "dist/$FILES.aab"
+          # Play refuses the debug key, and so would every phone that has the app.
+          if keytool -printcert -jarfile "dist/$FILES.aab" | grep -q 'CN=Android Debug'; then echo "::error::Built with the debug key: android/app/build.gradle.kts doesn't use key.properties."; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: "${{ inputs.folder }}/dist/*", retention-days: 30 }
+
+  release:
+    name: GitHub release
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with: { name: android, path: dist }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.name }}
+          VERSION: ${{ needs.android.outputs.version }}
+          BUILD: ${{ needs.android.outputs.build }}
+        run: |
+          git fetch -q --force origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          { git tag -l --format='%(contents:body)' "v$VERSION"; echo; echo "Android: download the APK below on the device, and allow installing apps when asked. Build $BUILD."; } > notes.md
+          gh release view "v$VERSION" >/dev/null 2>&1 || gh release create "v$VERSION" --verify-tag --title "$NAME $VERSION" --notes-file notes.md
+          gh release upload "v$VERSION" dist/* --clobber
+
+  stores:
+    name: Stores
+    needs: [android, release]
+    permissions: { contents: read, id-token: write }
+    uses: creationix/store-release/.github/workflows/stores.yml@v1
+    secrets:
+      ASC_KEY: ${{ secrets.ASC_KEY }}
+    with:
+      version: ${{ needs.android.outputs.version }}
+      slug: ${{ inputs.slug }}
+      folder: ${{ inputs.folder }}
+      app-id: ${{ inputs.app-id }}
+      team: ${{ inputs.team }}
+      flutter: ${{ inputs.flutter }}
+      play-track: ${{ inputs.play-track }}
+      play-status: ${{ inputs.play-status }}

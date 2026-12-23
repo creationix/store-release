@@ -17,7 +17,7 @@ on:
       folder: { type: string, required: true, description: "The folder pubspec.yaml is in" }
       app-id: { type: string, required: true, description: "The Android package and the iOS bundle identifier" }
       team: { type: string, required: true, description: "The Apple team" }
-      flutter: { type: string, required: true, description: "The Flutter version" }
+      flutter: { type: string, required: true, description: "The Flutter version, a tag of flutter/flutter" }
       play-track: { type: string, default: alpha }
       play-status: { type: string, default: completed, description: "draft while the app itself is still a draft in the Play Console" }
     secrets:
@@ -76,11 +76,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FILE: ${{ inputs.slug }}-${{ inputs.version }}.aab
         run: gh release download "v${{ inputs.version }}" -R "$GITHUB_REPOSITORY" -p "$FILE" -O app.aab
+      - name: Read who to be at Google
+        run: |
+          grep -q "^PLAY_IDENTITY_PROVIDER=projects/" google.env || { echo "::error::Google isn't set up yet: see setup/google.sh."; exit 1; }
+          grep "^PLAY_" google.env >> "$GITHUB_ENV"
       - id: google
         uses: google-github-actions/auth@v3
         with:
-          workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
-          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ env.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ env.PLAY_SERVICE_ACCOUNT }}
           token_format: access_token
           access_token_scopes: https://www.googleapis.com/auth/androidpublisher
           create_credentials_file: false
@@ -141,6 +145,7 @@ jobs:
         with: { name: ios-archive }
       - name: Sign and upload
         run: |
+          [ -n "$ASC_KEY" ] && [ -n "$ASC_KEY_ID" ] || { echo "::error::Apple isn't set up for this app yet: run setup/app.mjs."; exit 1; }
           has=$(node testflight.mjs has "$APP" "$VERSION" "$BUILD")
           if [ "$has" = yes ]; then echo "Apple already has build $BUILD."; exit 0; fi
           tar xzf archive.tar.gz

@@ -1,0 +1,28 @@
+name: Stores
+
+# Sends an already released version to one store again, or both. It skips what's already done.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version: { type: string, required: true, description: "The released version, X.Y.Z" }
+      stores: { type: choice, options: [both, play, testflight], default: both }
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  stores:
+    uses: creationix/store-release/.github/workflows/stores.yml@v1
+    secrets:
+      ASC_KEY: ${{ secrets.ASC_KEY }}
+    with:
+      version: ${{ inputs.version }}
+      stores: ${{ inputs.stores }}
+      slug: SLUG
+      folder: FOLDER
+      app-id: APP_ID
+      team: WH3H4749G6
+      flutter: 3.50.1
+      play-status: draft # until its first closed test is live in the Play Console
