@@ -20,6 +20,9 @@ on:
       flutter: { type: string, required: true, description: "The Flutter version" }
       play-track: { type: string, default: alpha }
       play-status: { type: string, default: completed, description: "draft while the app itself is still a draft in the Play Console" }
+    secrets:
+      # From the "stores" environment. A caller passes it by name, though only the job that has the environment sees its value.
+      ASC_KEY: { required: false }
 
 concurrency:
   group: stores-${{ inputs.slug }}
