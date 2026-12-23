@@ -39,7 +39,9 @@ jobs:
       - id: version
         run: |
           version=${GITHUB_REF_NAME#v}
-          [[ "$GITHUB_REF" == refs/tags/v* ]] && grep -q "^version: $version+" pubspec.yaml || { echo "::error::Release with a vX.Y.Z tag that matches pubspec.yaml's version."; exit 1; }
+          if [[ "$GITHUB_REF" != refs/tags/v* ]] || ! grep -q "^version: $version+" pubspec.yaml; then
+            echo "::error::Release with a vX.Y.Z tag that matches pubspec.yaml's version."; exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v4
