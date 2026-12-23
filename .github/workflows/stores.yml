@@ -1,0 +1,153 @@
+name: Stores
+
+# Sends a released version of a Flutter game to its testers: the App Bundle on
+# its GitHub release to a Google Play testing track, and an iOS build to
+# TestFlight. A game calls it from a workflow of its own; see README.md.
+#
+# Building runs the game's packages, so it happens in a job with no access to
+# the stores. Only the two short upload jobs use the "stores" environment.
+# Nothing here publishes to the public: that stays a decision in each console.
+
+on:
+  workflow_call:
+    inputs:
+      version: { type: string, required: true, description: "The released version, X.Y.Z, tagged vX.Y.Z" }
+      stores: { type: string, default: both, description: "both, play or testflight" }
+      slug: { type: string, required: true, description: "The release's bundle is <slug>-X.Y.Z.aab" }
+      folder: { type: string, required: true, description: "The folder pubspec.yaml is in" }
+      app-id: { type: string, required: true, description: "The Android package and the iOS bundle identifier" }
+      team: { type: string, required: true, description: "The Apple team" }
+      flutter: { type: string, required: true, description: "The Flutter version" }
+      play-track: { type: string, default: alpha }
+      play-status: { type: string, default: completed, description: "draft while the app itself is still a draft in the Play Console" }
+
+concurrency:
+  group: stores-${{ inputs.slug }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  plan:
+    name: Check the release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read }
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "refs/tags/v${{ inputs.version }}", fetch-depth: 0 }
+      - id: plan
+        env:
+          VERSION: ${{ inputs.version }}
+          FOLDER: ${{ inputs.folder }}
+        run: |
+          # The build number is the commit count, as each game's release script has it.
+          build=$(git rev-list --count HEAD)
+          grep -q "^version: $VERSION+" "$FOLDER/pubspec.yaml" || { echo "::error::v$VERSION doesn't match pubspec.yaml's version."; exit 1; }
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          # The notes are the tag's message, after its first line. The checkout may hold a plain tag: fetch the real one.
+          git fetch -q --force origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          git tag -l --format='%(contents:body)' "v$VERSION" > notes.txt
+          [ -s notes.txt ] && [ -n "$(tr -d '[:space:]' < notes.txt)" ] || { echo "::error::v$VERSION's tag has no notes for testers."; exit 1; }
+          cat notes.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with: { name: store-notes, path: notes.txt, retention-days: 7 }
+
+  play:
+    name: Google Play
+    needs: plan
+    if: inputs.stores != 'testflight'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: stores
+    permissions: { contents: read, id-token: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: creationix/store-release, ref: v1 }
+      - uses: actions/download-artifact@v4
+        with: { name: store-notes }
+      - name: Get the released App Bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ inputs.slug }}-${{ inputs.version }}.aab
+        run: gh release download "v${{ inputs.version }}" -R "$GITHUB_REPOSITORY" -p "$FILE" -O app.aab
+      - id: google
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+      - env:
+          PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
+          APP: ${{ inputs.app-id }}
+          BUILD: ${{ needs.plan.outputs.build }}
+          VERSION: ${{ inputs.version }}
+          TRACK: ${{ inputs.play-track }}
+          STATUS: ${{ inputs.play-status }}
+        run: node play.mjs "$APP" app.aab "$BUILD" "$VERSION" notes.txt "$TRACK" "$STATUS"
+
+  ios:
+    name: Build for iOS
+    needs: plan
+    if: inputs.stores != 'play'
+    runs-on: macos-26
+    timeout-minutes: 45
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "refs/tags/v${{ inputs.version }}" }
+      - name: Build the archive, unsigned
+        working-directory: ${{ inputs.folder }}
+        env:
+          FLUTTER: ${{ inputs.flutter }}
+          BUILD: ${{ needs.plan.outputs.build }}
+        run: |
+          git clone -q --depth 1 --branch "$FLUTTER" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          export PATH="$RUNNER_TEMP/flutter-sdk/bin:$PATH"
+          flutter pub get
+          flutter build ipa --release --no-codesign --build-number "$BUILD"
+          tar -C build/ios/archive -czf "$RUNNER_TEMP/archive.tar.gz" Runner.xcarchive
+      - uses: actions/upload-artifact@v4
+        with: { name: ios-archive, path: "${{ runner.temp }}/archive.tar.gz", retention-days: 7 }
+
+  testflight:
+    name: TestFlight
+    needs: [plan, ios]
+    runs-on: macos-26
+    timeout-minutes: 90 # Apple's processing is most of it
+    environment: stores
+    permissions: { contents: read }
+    env:
+      ASC_KEY: ${{ secrets.ASC_KEY }}
+      ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+      APP: ${{ inputs.app-id }}
+      VERSION: ${{ inputs.version }}
+      BUILD: ${{ needs.plan.outputs.build }}
+      TEAM: ${{ inputs.team }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: creationix/store-release, ref: v1 }
+      - uses: actions/download-artifact@v4
+        with: { name: store-notes }
+      - uses: actions/download-artifact@v4
+        with: { name: ios-archive }
+      - name: Sign and upload
+        run: |
+          has=$(node testflight.mjs has "$APP" "$VERSION" "$BUILD")
+          if [ "$has" = yes ]; then echo "Apple already has build $BUILD."; exit 0; fi
+          tar xzf archive.tar.gz
+          key="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$ASC_KEY" > "$key")
+          sed "s/TEAM/$TEAM/" export.plist > "$RUNNER_TEMP/export.plist"
+          # Apple keeps the distribution certificate and signs with it, so there's none here to renew.
+          xcodebuild -exportArchive -archivePath Runner.xcarchive -exportPath out \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -allowProvisioningUpdates \
+            -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Notes, groups and review
+        run: node testflight.mjs release "$APP" "$VERSION" "$BUILD" notes.txt
