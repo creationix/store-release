@@ -7,6 +7,10 @@ name: Stores
 # Building runs the game's packages, so it happens in a job with no access to
 # the stores. Only the two short upload jobs use the "stores" environment.
 # Nothing here publishes to the public: that stays a decision in each console.
+#
+# A game can call it once for each store in one run, so that neither waits for the
+# other: only Google Play needs the GitHub release's App Bundle. So each store has
+# its own queue, and the notes are named for the call.
 
 on:
   workflow_call:
@@ -23,10 +27,6 @@ on:
     secrets:
       # From the "stores" environment. A caller passes it by name, though only the job that has the environment sees its value.
       ASC_KEY: { required: false }
-
-concurrency:
-  group: stores-${{ inputs.slug }}
-  cancel-in-progress: false
 
 permissions: {}
 
@@ -56,12 +56,13 @@ jobs:
           [ -s notes.txt ] && [ -n "$(tr -d '[:space:]' < notes.txt)" ] || { echo "::error::v$VERSION's tag has no notes for testers."; exit 1; }
           cat notes.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
-        with: { name: store-notes, path: notes.txt, retention-days: 7 }
+        with: { name: "store-notes-${{ inputs.stores }}", path: notes.txt, retention-days: 7 }
 
   play:
     name: Google Play
     needs: plan
     if: inputs.stores != 'testflight'
+    concurrency: { group: "play-${{ inputs.slug }}", cancel-in-progress: false }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: stores
@@ -70,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: creationix/store-release, ref: v1 }
       - uses: actions/download-artifact@v4
-        with: { name: store-notes }
+        with: { name: "store-notes-${{ inputs.stores }}" }
       - name: Get the released App Bundle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -124,6 +125,7 @@ jobs:
   testflight:
     name: TestFlight
     needs: [plan, ios]
+    concurrency: { group: "testflight-${{ inputs.slug }}", cancel-in-progress: false }
     runs-on: macos-26
     timeout-minutes: 90 # Apple's processing is most of it
     environment: stores
@@ -140,7 +142,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: creationix/store-release, ref: v1 }
       - uses: actions/download-artifact@v4
-        with: { name: store-notes }
+        with: { name: "store-notes-${{ inputs.stores }}" }
       - uses: actions/download-artifact@v4
         with: { name: ios-archive }
       - name: Sign and upload
