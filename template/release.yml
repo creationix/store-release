@@ -6,6 +6,7 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch: # on a version's tag, which is how start-release.yml starts it
 
 permissions:
   contents: write

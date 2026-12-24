@@ -46,7 +46,7 @@ function main() {
 
   const already = existsSync(join(root, ".github/workflows")) && readdirSync(join(root, ".github/workflows")).some((f) => readFileSync(join(root, ".github/workflows", f), "utf8").includes("creationix/store-release/"));
   if (already) console.log("  ok   it calls store-release already");
-  else for (const [from, to] of [["release.yml", ".github/workflows/release.yml"], ["stores.yml", ".github/workflows/stores.yml"], ["release.sh", "release.sh"]]) {
+  else for (const [from, to] of [["release.yml", ".github/workflows/release.yml"], ["stores.yml", ".github/workflows/stores.yml"], ["start-release.yml", ".github/workflows/start-release.yml"], ["release.sh", "release.sh"]]) {
     if (existsSync(join(root, to))) { console.log(`  FIX  ${to} is there, and doesn't call store-release: see template/${from}`); continue; }
     if (!check) {
       mkdirSync(dirname(join(root, to)), { recursive: true });
@@ -87,7 +87,7 @@ Only the stores' own sites can do these, once for each app:
   2. Play Console > Create app: ${name}. Fill in the listing and App content, and make a closed test.
      Its first bundle goes up by hand: the .aab on the GitHub release that ./release.sh makes.
      Then give play-releases@… access to it, if it isn't given every app, and change play-status to completed.
-  3. Add it at https://testers.revision.site/admin/#apps, with the same name.`);
+  3. Add it at https://testers.revision.site/admin/#apps, with the same name and ${repo} as its GitHub repository, for the Release button.`);
 }
 
 if (process.argv[1] === import.meta.filename) try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }

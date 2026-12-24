@@ -6,7 +6,10 @@ It never publishes to the public: that's done by hand in each store's console.
 ## Releasing a game
 
 1. Write the version's notes at <https://testers.revision.site/admin/#releases> (500 characters at most, which is Play's limit).
-2. Run the game's release script with the version. It puts those notes in the version's tag and pushes it.
+2. Press **Release** there. It releases what's on GitHub's `main`: tests it, sets the version, tags it with those notes, and starts the
+   builds. If the tests fail, nothing is tagged. Run `git pull` afterwards.
+
+The game's release script does the same from a checkout, without the page: `./release.sh 1.2.0`.
 
 GitHub then builds the game, makes the GitHub release, uploads the App Bundle to Play's closed test, and builds, signs and uploads
 the iOS app, waits for Apple to process it, sets its notes, gives it to every TestFlight group and asks for beta review.
@@ -26,7 +29,8 @@ app in each store's console, and its first Play bundle, which Google takes only 
 anything.
 
 An app that builds its own GitHub release can call only `stores.yml`, as Monkey Fist and Conquest do. Its release needs
-`<slug>-X.Y.Z.aab`, and its build number has to be the commit count.
+`<slug>-X.Y.Z.aab`, and its build number has to be the commit count. For the button, it needs a `start-release.yml` like the one in
+`template/`, with `builds` naming its workflow for a version tag, which has to have `workflow_dispatch` too.
 
 ## Setting up, once for every app
 
@@ -44,6 +48,8 @@ An app that builds its own GitHub release can call only `stores.yml`, as Monkey 
   bundles signed with the app's upload key.
 - Apple: an API key, in each repository's `stores` environment, which only `main` and `v*` tags may use. It needs the Admin role,
   because signing with the certificate Apple keeps does. Pull requests from forks can't use it.
+- The Release button uses a GitHub token kept in the owner's browser, which can only run Actions on the games' repositories. With it, someone
+  could send `main` to testers, but not change code or read a key.
 - Nothing here publishes to the public, or can: `play.mjs` refuses the production track.
 - Apps call this at `v1`. Move that tag only for changes meant to reach every app.
 

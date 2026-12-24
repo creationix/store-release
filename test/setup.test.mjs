@@ -20,7 +20,7 @@ test("an app is found by its own files, and what would stop a release is said", 
   assert.throws(() => look(repo(t, { "pubspec.yaml": "" })), /no Flutter app/);
 });
 test("the templates are filled in, with nothing left over", () => {
-  for (const file of ["release.yml", "stores.yml", "release.sh"]) {
+  for (const file of ["release.yml", "stores.yml", "start-release.yml", "release.sh"]) {
     const text = fill(readFileSync(new URL(`../template/${file}`, import.meta.url), "utf8"), { name: "My Game", slug: "my-game", folder: "app", id: "com.a.b" });
     assert.doesNotMatch(text, /\bNAME\b|SLUG|FOLDER|APP_ID/, file);
   }

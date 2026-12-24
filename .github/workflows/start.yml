@@ -1,0 +1,80 @@
+name: Start a release
+
+# Releases what's on an app's main, for the button at testers.revision.site/admin/#releases:
+# runs the app's tests, sets the version, tags it with its notes, and starts the app's own
+# workflow for a version tag, which builds it and sends it to testers. An app calls it from
+# .github/workflows/start-release.yml; see README.md.
+#
+# If the tests fail, nothing is tagged. Tests run the app's packages, so they can't write.
+
+on:
+  workflow_call:
+    inputs:
+      version: { type: string, required: true, description: "X.Y.Z, newer than main's" }
+      notes: { type: string, required: true, description: "What testers are told, 500 characters at most" }
+      name: { type: string, required: true }
+      folder: { type: string, required: true, description: "The folder pubspec.yaml is in" }
+      builds: { type: string, default: release.yml, description: "The app's workflow for a version tag. It needs workflow_dispatch too" }
+      flutter: { type: string, default: 3.50.1 }
+
+concurrency:
+  group: start-release-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read }
+    steps:
+      - if: github.ref != 'refs/heads/main'
+        run: echo "::error::Release from main."; exit 1
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - working-directory: ${{ inputs.folder }}
+        env: { FLUTTER: "${{ inputs.flutter }}" }
+        run: |
+          git clone -q --depth 1 --branch "$FLUTTER" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter-sdk"
+          export PATH="$RUNNER_TEMP/flutter-sdk/bin:$PATH"
+          flutter pub get
+          if [ -d test ]; then flutter test; fi
+
+  tag:
+    name: Tag
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: { contents: write, actions: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: app, fetch-depth: 0 } # the commit that was tested; the commit count is the build number
+      - uses: actions/checkout@v4
+        with: { repository: creationix/store-release, ref: v1, path: store-release }
+      - name: Set the version, tag it and push
+        working-directory: app
+        env:
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          NAME: ${{ inputs.name }}
+          FOLDER: ${{ inputs.folder }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          did=$(node ../store-release/start.mjs .)
+          if [ "$did" = already ]; then echo "v$VERSION is tagged already."; exit 0; fi
+          # Both or neither. It's refused if main has moved since the tests, so what's released is what was tested.
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/v$VERSION" ||
+            { echo "::error::main has changed since the tests. Release again."; exit 1; }
+      - name: Start the builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          BUILDS: ${{ inputs.builds }}
+        run: |
+          # A tag pushed by a workflow starts nothing by itself. One that has builds already isn't built twice.
+          runs=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$BUILDS" --branch "v$VERSION" --json databaseId --jq length)
+          if [ "$runs" != 0 ]; then echo "::error::v$VERSION has been released already."; exit 1; fi
+          gh workflow run "$BUILDS" -R "$GITHUB_REPOSITORY" --ref "v$VERSION"
