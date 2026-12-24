@@ -9,7 +9,7 @@ import { newer, start } from "../start.mjs";
 function repo(t, files = {}) {
   const root = mkdtempSync(join(tmpdir(), "start-")); t.after(() => rmSync(root, { recursive: true }));
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  mkdirSync(join(root, "app"));
+  mkdirSync(join(root, "app")); mkdirSync(join(root, "site"));
   for (const [path, text] of Object.entries({ "app/pubspec.yaml": "name: a\nversion: 1.2.0+1\nflutter:\n", ...files })) writeFileSync(join(root, path), text);
   git("init", "-qb", "main"); git("config", "user.name", "T"); git("config", "user.email", "t@example.com"); git("config", "commit.gpgsign", "false"); git("config", "tag.gpgsign", "false");
   git("add", "."); git("commit", "-qm", "One");
@@ -28,6 +28,11 @@ test("main becomes a tagged release, with its notes as they were written", (t) =
   // Going on after a stop changes nothing more.
   assert.equal(start(root, ask), "already");
   assert.equal(git("rev-list", "--count", "HEAD"), "2");
+});
+test("testing.json is found in the folder that's the app's site", (t) => {
+  const { root, read } = repo(t, { "site/testing.json": '{"builds":[]}\n' });
+  start(root, ask);
+  assert.equal(read("site/testing.json"), '{"builds":[2]}\n');
 });
 test("what can't be released is refused, and nothing changes", (t) => {
   const { root, git } = repo(t);

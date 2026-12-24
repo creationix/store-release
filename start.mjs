@@ -25,8 +25,9 @@ export function start(root, { version, notes, name, folder }) {
   writeFileSync(file, text.replace(/^version: .*$/m, `version: ${version}+${build}`));
 
   // An app that asks its testers to share what they play lists the builds only testers have.
-  const testing = join(root, "testing.json");
-  if (existsSync(testing)) {
+  // It's at the top of the app's site, which may be a folder of the repository.
+  for (const testing of [join(root, "testing.json"), join(root, "site/testing.json")]) {
+    if (!existsSync(testing)) continue;
     const list = JSON.parse(readFileSync(testing, "utf8"));
     list.builds = [...new Set([...(list.builds ?? []), build])];
     writeFileSync(testing, `${JSON.stringify(list)}\n`);
